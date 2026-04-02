@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: gto-poker
+Version: 0.1.0
+Summary: GTO poker engine using CFR+ for No-Limit Hold'em
+Requires-Python: >=3.10
+Requires-Dist: numpy>=1.24
+Requires-Dist: click>=8.0
+Requires-Dist: treys>=0.1.8
+Requires-Dist: tqdm>=4.0
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0; extra == "dev"
