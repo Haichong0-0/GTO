@@ -59,16 +59,27 @@ class Layout:
         """Rectangle for the GTO overlay panel."""
         return pygame.Rect(self.table_width, 0, self.gto_panel_width, self.height)
 
+    def _box_side_offset(self, seat_pos: tuple[int, int], x_offset: int, y_offset: int = 0) -> tuple[int, int]:
+        """Compute a position next to the player name/chips box.
+
+        The box is 110x50 drawn at (seat_x - 55, seat_y, 110, 50).
+        x_offset: horizontal offset from box edge (positive = right side)
+        y_offset: vertical offset from box vertical center
+        """
+        box_w = 110
+        box_h = 50
+        # Place to the right of the box by default
+        bx = seat_pos[0] + box_w // 2 + x_offset
+        by = seat_pos[1] + box_h // 2 + y_offset
+        return (bx, by)
+
     def dealer_button_pos(self, seat_pos: tuple[int, int]) -> tuple[int, int]:
-        """Position for dealer button near a seat."""
-        # Offset toward the table center
-        dx = self.table_cx - seat_pos[0]
-        dy = self.table_cy - seat_pos[1]
-        dist = math.sqrt(dx * dx + dy * dy) or 1
-        return (
-            seat_pos[0] + int(dx / dist * 45),
-            seat_pos[1] + int(dy / dist * 45),
-        )
+        """Position for dealer button, to the right of the player box."""
+        return self._box_side_offset(seat_pos, x_offset=20, y_offset=-10)
+
+    def blind_chip_pos(self, seat_pos: tuple[int, int]) -> tuple[int, int]:
+        """Position for SB/BB chip indicator, to the right of the player box."""
+        return self._box_side_offset(seat_pos, x_offset=20, y_offset=14)
 
     def player_card_positions(self, seat_pos: tuple[int, int]) -> list[tuple[int, int]]:
         """Top-left positions for 2 hole cards near a seat."""

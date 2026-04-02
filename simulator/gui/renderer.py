@@ -6,7 +6,7 @@ import pygame
 from simulator.game.table_state import TableState
 from simulator.gui.layout import Layout
 from simulator.gui.colors import BG_DARK, TEXT_WHITE, TEXT_MUTED
-from simulator.gui.table_view import draw_table, draw_dealer_button
+from simulator.gui.table_view import draw_table, draw_dealer_button, draw_blind_chip, SB_COLOR, BB_COLOR
 from simulator.gui.player_view import draw_player
 from simulator.gui.hud import draw_hud
 
@@ -51,6 +51,15 @@ class Renderer:
         # Dealer button
         dealer_pos = layout.dealer_button_pos(seats[table.dealer_seat])
         draw_dealer_button(surface, dealer_pos[0], dealer_pos[1])
+
+        # SB / BB blind indicators
+        if not table.hand_over:
+            sb_seat = table._sb_seat()
+            bb_seat = table._bb_seat()
+            sb_pos = layout.blind_chip_pos(seats[sb_seat])
+            bb_pos = layout.blind_chip_pos(seats[bb_seat])
+            draw_blind_chip(surface, sb_pos[0], sb_pos[1], "SB", SB_COLOR)
+            draw_blind_chip(surface, bb_pos[0], bb_pos[1], "BB", BB_COLOR)
 
         # Community cards + pot + street
         num_cc = max(len(table.community_cards), 5)

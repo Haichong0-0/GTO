@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import random
 import sys
+import time
 from enum import Enum
 from typing import Optional
 
@@ -58,6 +60,8 @@ class App:
         big_blind: int = 10,
         strategy_path: Optional[str] = None,
         ai_strategies: Optional[list[str]] = None,
+        player_chips: Optional[list[int]] = None,
+        seed: Optional[int] = None,
         width: int = 1280,
         height: int = 800,
     ):
@@ -68,34 +72,51 @@ class App:
         pygame.display.set_caption("GTO Poker Simulator")
         self.clock = pygame.time.Clock()
 
+        # Master RNG seed — each component derives its own seed from this
+        if seed is None:
+            seed = int(time.time() * 1000) % (2**31)
+        self._master_seed = seed
+        master_rng = random.Random(seed)
+
         # Create players
         players: list[Player] = []
         strategies_list = ai_strategies or []
 
+        # Per-player chip amounts (fall back to starting_chips)
+        def _chips_for(seat: int) -> int:
+            if player_chips and seat < len(player_chips):
+                return player_chips[seat]
+            return starting_chips
+
         # Human at seat 0
-        players.append(Player(0, "YOU", starting_chips, is_human=True, strategy_name="human"))
+        players.append(Player(0, "YOU", _chips_for(0), is_human=True, strategy_name="human"))
 
         # AI players
         default_strats = ["tag", "lag", "calling_station", "random", "tag", "lag", "random", "calling_station"]
         for i in range(1, num_players):
             strat_name = strategies_list[i - 1] if i - 1 < len(strategies_list) else default_strats[i - 1]
             name = f"{strat_name.upper()[:6]}_{i}"
-            players.append(Player(i, name, starting_chips, is_human=False, strategy_name=strat_name))
+            players.append(Player(i, name, _chips_for(i), is_human=False, strategy_name=strat_name))
 
-        # Table
-        self.table = TableState(players, small_blind, big_blind)
+        # Table — derive a unique seed for the deck
+        table_seed = master_rng.randint(0, 2**31 - 1)
+        self.table = TableState(players, small_blind, big_blind, seed=table_seed)
         self.hand_manager = HandManager(self.table)
 
-        # AI strategies
+        # Strategy path
+        self.strategy_path = strategy_path
+
+        # AI strategies — each gets a unique derived seed
         self.strategies: dict[str, BaseStrategy] = {}
         for i, p in enumerate(players):
             if not p.is_human and p.strategy_name not in self.strategies:
+                ai_seed = master_rng.randint(0, 2**31 - 1)
                 if p.strategy_name == "gto":
-                    self.strategies[p.strategy_name] = GTOStrategy(strategy_path, seed=i)
+                    self.strategies[p.strategy_name] = GTOStrategy(strategy_path, seed=ai_seed)
                 elif p.strategy_name in STRATEGY_MAP:
-                    self.strategies[p.strategy_name] = STRATEGY_MAP[p.strategy_name](i)
+                    self.strategies[p.strategy_name] = STRATEGY_MAP[p.strategy_name](ai_seed)
                 else:
-                    self.strategies[p.strategy_name] = RandomStrategy(seed=i)
+                    self.strategies[p.strategy_name] = RandomStrategy(seed=ai_seed)
 
         # GUI components
         self.gto_panel = GTOPanel()
@@ -128,6 +149,8 @@ class App:
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_g:
                         self.gto_panel.toggle()
+                    elif event.key == pygame.K_q:
+                        self._print_gto_query()
                     elif event.key == pygame.K_SPACE:
                         if self.phase in (GamePhase.BETWEEN_HANDS, GamePhase.GAME_OVER):
                             self._start_hand()
@@ -249,6 +272,57 @@ class App:
             self.message = "Press SPACE for next hand"
 
         self.action_panel.enabled = False
+
+    def _print_gto_query(self) -> None:
+        """Print current GTO analysis to console (Q key)."""
+        human = self.table.players[0]
+        if not human.hole_cards:
+            print("\n[GTO Query] No cards dealt yet.\n")
+            return
+
+        hole = tuple(human.hole_cards)
+        board = tuple(self.table.community_cards)
+
+        street_names = {
+            Street.PREFLOP: "PREFLOP", Street.FLOP: "FLOP",
+            Street.TURN: "TURN", Street.RIVER: "RIVER",
+        }
+
+        # Compute fresh analysis
+        history_keys = tuple(a.to_key() for _, a in self.table.action_log)
+        analysis = self.gto_advisor.analyze(hole, board, history_keys, self.table.street)
+
+        hand_str = " ".join(int_to_str(c) for c in hole)
+        board_str = " ".join(int_to_str(c) for c in board) if board else "(none)"
+
+        print("\n" + "=" * 40)
+        print("  GTO Analysis (Q)")
+        print("=" * 40)
+        print(f"  Hand      : {hand_str}")
+        print(f"  Board     : {board_str}")
+        print(f"  Street    : {street_names.get(self.table.street, '?')}")
+        print(f"  EHS       : {analysis.ehs:.1%}")
+        print(f"  Bucket    : {analysis.bucket}")
+        print(f"  Hand Class: {analysis.hand_class}")
+        print("-" * 40)
+
+        if analysis.has_trained_strategy and analysis.action_probabilities:
+            print("  Action Probabilities:")
+            sorted_actions = sorted(
+                analysis.action_probabilities.items(),
+                key=lambda kv: kv[1], reverse=True,
+            )
+            for name, prob in sorted_actions:
+                bar = "\u2588" * int(prob * 25)
+                marker = " *" if name == analysis.recommended_action else ""
+                print(f"    {name.upper():<16s} {prob:6.1%}  {bar}{marker}")
+            print(f"\n  Recommended: {analysis.recommended_action.upper()}")
+        else:
+            print("  No trained strategy loaded.")
+            print("  Showing EHS and bucket only.")
+            print("  Load a strategy: --strategy <path>.pkl")
+
+        print("=" * 40 + "\n")
 
     def _draw(self) -> None:
         layout = self._get_layout()

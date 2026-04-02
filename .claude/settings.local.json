@@ -1,7 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python -m pytest tests/ -v)"
+      "Bash(python -m pytest tests/ -v)",
+      "Bash(python -c \"from simulator.main import main; print\\(''CLI import OK''\\)\")",
+      "Bash(python -c \"from simulator.gui.app import App; print\\(''App import OK''\\)\")",
+      "Bash(python -c \":*)",
+      "Bash(python simulator/main.py --help)",
+      "Bash(python simulator/main.py query --help)"
     ]
   }
 }
