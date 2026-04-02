@@ -1,4 +1,13 @@
-"""GTO advisor: bridges engine APIs to produce live analysis."""
+"""GTO advisor: bridges engine APIs to produce live analysis.
+
+The trained strategy is heads-up (2 players), but the simulator supports 2-9.
+This module maps multi-player game states to the closest heads-up equivalent
+by trying multiple key lookup strategies:
+  1. Exact action history match
+  2. Simplified history (only human's and last aggressor's actions)
+  3. Street-start key (empty history for current street)
+  4. Both player perspectives (0 and 1)
+"""
 
 from __future__ import annotations
 
@@ -35,8 +44,76 @@ class GTOAdvisor:
                 loaded = load_strategy(strategy_path)
                 if isinstance(loaded, InfoSetStore):
                     self._store = loaded
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"[GTOAdvisor] Failed to load strategy: {e}")
+
+    def _try_lookup(self, bucket: int, street: Street, action_history_keys: tuple[str, ...]) -> tuple | None:
+        """Try multiple key variations to find a matching info set.
+
+        The trained model is heads-up, so multi-player histories won't match
+        exactly. We try progressively simpler keys until we find a match.
+        """
+        if self._store is None:
+            return None
+
+        street_val = street.value
+
+        # Build candidate keys to try, in order of specificity
+        candidates = []
+
+        # 1. Exact match for both player perspectives
+        for p in (0, 1):
+            candidates.append((p, street_val, bucket, action_history_keys))
+
+        # 2. Simplified: keep only check/call/bet/fold actions, skip player-specific history
+        #    Map multi-player actions to heads-up equivalents
+        simplified = self._simplify_history(action_history_keys)
+        if simplified != action_history_keys:
+            for p in (0, 1):
+                candidates.append((p, street_val, bucket, simplified))
+
+        # 3. Truncated: try just the last few actions
+        for length in (4, 3, 2, 1):
+            if len(action_history_keys) > length:
+                truncated = action_history_keys[-length:]
+                for p in (0, 1):
+                    candidates.append((p, street_val, bucket, truncated))
+
+        # 4. Empty history (street-start position) — always exists in trained model
+        for p in (0, 1):
+            candidates.append((p, street_val, bucket, ()))
+
+        # 5. For postflop streets, try a heads-up continuation line
+        #    The solver's typical history is ('C', 'c') for preflop limp, then postflop
+        if street_val > 0:
+            # Typical preflop history that leads to seeing a flop
+            preflop_lines = [('C', 'c'), ('c',)]
+            for pf_line in preflop_lines:
+                for p in (0, 1):
+                    candidates.append((p, street_val, bucket, pf_line))
+
+        # Try each candidate
+        for key in candidates:
+            if key in self._store:
+                return key
+
+        return None
+
+    def _simplify_history(self, history: tuple[str, ...]) -> tuple[str, ...]:
+        """Simplify multi-player action history to heads-up equivalent.
+
+        Keeps the action types but collapses multiple calls/checks.
+        """
+        if not history:
+            return history
+
+        simplified = []
+        for h in history:
+            if h in ('f',):
+                continue  # Skip folds from other players
+            simplified.append(h)
+
+        return tuple(simplified)
 
     def analyze(
         self,
@@ -62,11 +139,12 @@ class GTOAdvisor:
         else:
             result.hand_class = "Preflop"
 
-        # Strategy lookup
+        # Strategy lookup with fuzzy matching
         if self._store is not None:
-            key = (player, street.value, result.bucket, action_history_keys)
-            if key in self._store:
-                info = self._store.get_or_create(key, 0)
+            matched_key = self._try_lookup(result.bucket, street, action_history_keys)
+
+            if matched_key is not None:
+                info = self._store.get_or_create(matched_key, 0)
                 avg = info.average_strategy()
                 result.has_trained_strategy = True
 
